@@ -111,9 +111,16 @@ Commands that actually ran in this session:
   produced here. The user is running the same commands on their connection.
 - [ ] `cargo test -p filmcraft-android` — not reached: blocked by the same dependency fetch.
 - [ ] `cargo clippy` on touched packages — not reached: blocked by the same dependency fetch.
-- [x] Published to `https://github.com/worldnewsportal/filmcraft-android` on branch `main`.
-- [x] Tag `v0.0.2-beta` pushed to trigger `.github/workflows/release.yml`; GitHub Actions builds the
-  signed APK there. No local Gradle/APK build was attempted.
+- [x] Published to `https://github.com/worldnewsportal/filmcraft-android` on branch `main` at
+  `c942b3b`; tag `v0.0.2-beta` was corrected to point to the same commit.
+- [x] GitHub Actions was started with `workflow_dispatch` on `main`:
+  https://github.com/worldnewsportal/filmcraft-android/actions/runs/46184346531. This is a dry run
+  and produces an **unsigned** APK artifact.
+- [ ] Signed release: the new repository has none of `FILMCRAFT_KEYSTORE_BASE64`,
+  `FILMCRAFT_KEYSTORE_PASSWORD`, `FILMCRAFT_KEY_ALIAS` or `FILMCRAFT_KEY_PASSWORD`. The tagged run
+  was canceled rather than left to fail at the release-key step. Add those four secrets, then rerun
+  the `v0.0.2-beta` workflow to get a signed draft release.
+- [x] No local Gradle/APK build was attempted.
 - [ ] On-device playback/export and live Deepgram request — not runnable: no device/emulator, and
   no user-supplied key or explicit cloud consent.
 
