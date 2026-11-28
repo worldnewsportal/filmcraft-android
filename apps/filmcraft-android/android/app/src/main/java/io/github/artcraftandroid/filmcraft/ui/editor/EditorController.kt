@@ -604,9 +604,10 @@ class EditorController(
                     val st = engine.command { captionStatus(job) }
                     captionProgress = st
                     if (st.finished) {
+                        val error = st.error
                         when {
-                            st.error == "cancelled" -> {}
-                            st.error != null -> host.tell(st.error)
+                            error == "cancelled" -> {}
+                            error != null -> host.tell(error)
                             st.captions == 0u -> host.tell("No speech was heard, so there are no captions.")
                         }
                         break
@@ -660,10 +661,12 @@ class EditorController(
                     val st = engine.command { silenceStatus(job) }
                     silenceProgress = st
                     if (st.finished) {
-                        if (st.analysis != null) {
-                            silenceRegions = st.analysis.regions
-                            silenceBackend = st.analysis.backend
-                        } else if (st.error != null && st.error != "cancelled") host.tell(st.error)
+                        val analysis = st.analysis
+                        val error = st.error
+                        if (analysis != null) {
+                            silenceRegions = analysis.regions
+                            silenceBackend = analysis.backend
+                        } else if (error != null && error != "cancelled") host.tell(error)
                         break
                     }
                     delay(300)

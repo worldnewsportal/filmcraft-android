@@ -39,7 +39,7 @@ use export::{ExportPlan, ExportSettings, ExportStatus};
 use model::TimelineInfo;
 use presets::PresetInfo;
 use render::Renderer;
-use silence::{SilenceAnalysis, SilenceRegionInfo, SilenceSettings, SilenceStatus};
+use silence::{SilenceRegionInfo, SilenceSettings, SilenceStatus};
 use speech::{CaptionLook, CaptionStatus, SpeechAudio, SpeechSettings};
 use text::{Placement, TextStyle};
 

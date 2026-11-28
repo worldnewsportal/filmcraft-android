@@ -15,7 +15,6 @@ use crate::{ProgressFn, SAMPLE_RATE, SpeechError, vad};
 
 /// Length of one analysis frame. The same 10 ms framing as [`vad::frame_db`].
 pub const FRAME_MS: u32 = 10;
-const FRAME: usize = (SAMPLE_RATE / 100) as usize;
 
 /// User-adjustable silence detection settings. Durations are milliseconds at 16 kHz.
 #[derive(Clone, Debug, PartialEq)]
