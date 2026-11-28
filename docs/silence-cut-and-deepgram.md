@@ -105,26 +105,28 @@ Commands that actually ran in this session:
   then installed Rust locally; `cargo 1.100.0`, `rustc 1.100.0` and `clippy 0.1.100` are available.
 - [x] `cargo fmt --all -- --check` — first reported formatting differences in the new/edited Rust
   files; `cargo fmt --all` was applied and the check now passes.
-- [ ] `cargo test -p filmcraft-speech --features whisper,cloud` — started with the working toolchain,
-  but stopped while updating the pinned git dependency `storytold/craft-libs`: the connection
-  transferred 0 bytes for 30 s and Cargo retried until the run was terminated. No test result was
-  produced here. The user is running the same commands on their connection.
-- [ ] `cargo test -p filmcraft-android` — not reached: blocked by the same dependency fetch.
-- [ ] `cargo clippy` on touched packages — not reached: blocked by the same dependency fetch.
-- [x] Published to `https://github.com/worldnewsportal/filmcraft-android` on branch `main` at
-  `c942b3b`; tag `v0.0.2-beta` was corrected to point to the same commit.
-- [x] GitHub Actions was started with `workflow_dispatch` on `main`:
-  https://github.com/worldnewsportal/filmcraft-android/actions/runs/46184346531. This is a dry run
-  and produces an **unsigned** APK artifact.
+- [x] `cargo check -p filmcraft-speech --features whisper,cloud --offline` — passed after the pinned
+  git dependency was cached locally. An early attempt was stopped while `storytold/craft-libs`
+  transferred 0 bytes for 30 s; it was rerun successfully once the cache was warm.
+- [ ] `cargo test -p filmcraft-speech --features whisper,cloud` and `cargo test -p filmcraft-android`
+  — not run locally. CI compiled the release target instead; unit-test results are not claimed.
+- [ ] `cargo clippy` on touched packages — not run locally.
+- [x] Published to `https://github.com/worldnewsportal/filmcraft-android` on branch `main`; final
+  code commit `ef59d7e`, with tag `v0.0.2-beta` corrected to point to it.
+- [x] GitHub Actions release build succeeded at
+  https://github.com/worldnewsportal/filmcraft-android/actions/runs/46186529353. Earlier runs
+  exposed a Rust move-after-use error and Kotlin smart-cast errors; both were fixed and pushed.
+- [x] The successful run uploaded an **unsigned** `release-apk` artifact (16,412,927 bytes). This was
+  a manual `workflow_dispatch` dry run, so no GitHub Release was created.
 - [ ] Signed release: the new repository has none of `FILMCRAFT_KEYSTORE_BASE64`,
   `FILMCRAFT_KEYSTORE_PASSWORD`, `FILMCRAFT_KEY_ALIAS` or `FILMCRAFT_KEY_PASSWORD`. The tagged run
   was canceled rather than left to fail at the release-key step. Add those four secrets, then rerun
   the `v0.0.2-beta` workflow to get a signed draft release.
-- [x] No local Gradle/APK build was attempted.
+- [x] No local Gradle/APK build was attempted; the APK was built by GitHub Actions.
 - [ ] On-device playback/export and live Deepgram request — not runnable: no device/emulator, and
   no user-supplied key or explicit cloud consent.
 
-API compatibility was checked by reading local source, an independent diff review, and the published
-docs for the exact ureq 3.1 calls used (`post`, `header`, `content_type`, `query`, `send`,
-`body_mut().read_to_string`, `Error::StatusCode`, `Error::Timeout`). Apart from the passing format
-check, this is source-level review, **not** a compile or test result.
+API compatibility was verified by local `cargo check`, a successful CI release compile, an
+independent diff review, and the published docs for the exact ureq 3.1 calls used (`post`, `header`,
+`content_type`, `query`, `send`, `body_mut().read_to_string`, `Error::StatusCode`, `Error::Timeout`).
+On-device behaviour and unit-test results are not claimed here.
