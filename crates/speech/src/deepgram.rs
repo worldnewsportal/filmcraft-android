@@ -11,7 +11,7 @@
 use filmcraft_project::{Speaker, Transcript, Word};
 use serde_json::Value;
 
-use crate::{Options, SAMPLE_RATE, SpeechError, Transcriber, sample_tick, seconds_tick};
+use crate::{Options, SAMPLE_RATE, SpeechError, Transcriber, sample_tick};
 
 /// Official pre-recorded endpoint, verified 2026-11-28.
 pub const ENDPOINT: &str = "https://api.deepgram.com/v1/listen";

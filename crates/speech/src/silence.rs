@@ -146,7 +146,7 @@ pub fn detect_levels_at(
 
     // Padding is audio we keep: shrink each detected run symmetrically.
     let mut regions: Vec<SilenceRegion> = Vec::new();
-    for (a, b) in runs {
+    for &(a, b) in &runs {
         let lo = a.saturating_mul(frame).saturating_add(pad).min(total_samples);
         let hi = b.saturating_mul(frame).saturating_sub(pad).min(total_samples);
         if hi.saturating_sub(lo) >= min_silence.saturating_sub(pad.saturating_mul(2)) && hi > lo {
