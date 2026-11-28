@@ -25,8 +25,9 @@ filmcraft-text = { workspace = true }
 filmcraft-geom = { workspace = true }
 filmcraft-frame = { workspace = true }
 # on-device captions (Whisper) and natural voices (Kokoro), both pure Rust on the CPU; the models
-# are downloaded by the app on first use, never shipped
-filmcraft-speech = { workspace = true, features = ["whisper"] }
+# are downloaded by the app on first use, never shipped. Deepgram is a separate, explicit opt-in
+# cloud transcriber; no API key is stored by the app.
+filmcraft-speech = { workspace = true, features = ["whisper", "cloud"] }
 filmcraft-tts = { workspace = true, features = ["kokoro"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

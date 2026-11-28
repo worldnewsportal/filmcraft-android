@@ -48,6 +48,7 @@ import io.github.artcraftandroid.filmcraft.core.ModelPackage
 import io.github.artcraftandroid.filmcraft.core.SpeechAudio
 import io.github.artcraftandroid.filmcraft.core.SpeechSettings
 import io.github.artcraftandroid.filmcraft.core.VoiceInfo
+import io.github.artcraftandroid.filmcraft.core.deepgramModels
 import io.github.artcraftandroid.filmcraft.core.speechModels
 import io.github.artcraftandroid.filmcraft.core.voicePackage
 import io.github.artcraftandroid.filmcraft.core.voices
@@ -79,7 +80,7 @@ import kotlinx.coroutines.withContext
 private val LANGUAGES = listOf(
     "auto" to "Detect", "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German", "it" to "Italian",
     "pt" to "Portuguese", "nl" to "Dutch", "pl" to "Polish", "tr" to "Turkish", "ru" to "Russian", "uk" to "Ukrainian",
-    "ar" to "Arabic", "hi" to "Hindi", "ja" to "Japanese", "ko" to "Korean", "zh" to "Chinese",
+    "ar" to "Arabic", "ar-IQ" to "Iraqi Arabic", "hi" to "Hindi", "ja" to "Japanese", "ko" to "Korean", "zh" to "Chinese",
 )
 
 /** The speech models by what they are good at. */
@@ -87,22 +88,40 @@ private fun modelLabel(id: String) = if (id == "whisper-tiny") "Faster" else "Mo
 
 private fun prefs(ctx: Context) = ctx.getSharedPreferences("speech", Context.MODE_PRIVATE)
 
-/** Captions: made on the phone from what is said, then their size, place and box. */
+/** Captions: made on the phone or, by explicit choice, with Deepgram; then sized and placed. */
 @Composable
 fun CaptionsPanel(ed: EditorController, close: () -> Unit, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     var models by remember { mutableStateOf<List<ModelPackage>>(emptyList()) }
+    var cloudModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var provider by remember { mutableStateOf(prefs(ctx).getString("provider", "local") ?: "local") }
     var model by remember { mutableStateOf(prefs(ctx).getString("model", "whisper-base") ?: "whisper-base") }
     var language by remember { mutableStateOf(prefs(ctx).getString("language", "auto") ?: "auto") }
+    // Kept only in this panel's memory while it is open: never written to SharedPreferences.
+    var cloudKey by remember { mutableStateOf("") }
     var asking by remember { mutableStateOf<ModelPackage?>(null) }
+    var consenting by remember { mutableStateOf(false) }
     val download = ModelDownloads.state
     LaunchedEffect(download == null) { models = withContext(Dispatchers.IO) { speechModels() } }
+    LaunchedEffect(Unit) { cloudModels = withContext(Dispatchers.IO) { deepgramModels() } }
     val running = ed.captionProgress
     val has = ed.timeline?.captions?.isNotEmpty() == true
     var look by remember { mutableStateOf<CaptionLook?>(null) }
     LaunchedEffect(ed.timeline?.revision, has) { look = if (has) ed.captionLook() else null }
+    val cloud = provider == "deepgram"
+    val languages = if (cloud) LANGUAGES else LANGUAGES.filter { it.first != "ar-IQ" }
+    fun chooseProvider(next: String) {
+        provider = next
+        model = if (next == "deepgram") "nova-3" else "whisper-base"
+        if (next == "local" && language == "ar-IQ") language = "auto"
+    }
     fun go() {
-        prefs(ctx).edit().putString("model", model).putString("language", language).apply()
+        prefs(ctx).edit().putString("provider", provider).putString("model", model).putString("language", language).apply()
+        if (cloud) {
+            // The user must confirm each upload; no key is stored or reused silently.
+            consenting = true
+            return
+        }
         val m = models.firstOrNull { it.id == model } ?: return
         if (m.installed) ed.makeCaptions(model, language) else asking = m
     }
@@ -114,26 +133,41 @@ fun CaptionsPanel(ed: EditorController, close: () -> Unit, modifier: Modifier = 
         Column(Modifier.fillMaxWidth()) {
             when {
                 running != null -> Column(pad) { ProgressBlock(running.stage, running.progress.toFloat(), "Stop", tag = "captions_stop_button") { ed.cancelCaptions() } }
-                download != null && models.any { it.id == download.id } -> Column(pad) { DownloadBlock(download) }
+                download != null && !cloud && models.any { it.id == download.id } -> Column(pad) { DownloadBlock(download) }
                 else -> {
+                    Text("Where to transcribe", style = FcType.Label, color = Fc.Secondary, modifier = pad)
+                    Spacer(Modifier.height(8.dp))
+                    ChipRow {
+                        SelectChip("On this phone", !cloud, { chooseProvider("local") }, tag = "captions_provider_local")
+                        SelectChip("Deepgram (cloud)", cloud, { chooseProvider("deepgram") }, tag = "captions_provider_deepgram")
+                    }
+                    Spacer(Modifier.height(16.dp))
                     Text("Spoken language", style = FcType.Label, color = Fc.Secondary, modifier = pad)
                     Spacer(Modifier.height(8.dp))
                     ChipRow {
-                        for ((id, name) in LANGUAGES) SelectChip(name, language == id, { language = id }, tag = "captions_language_$id")
+                        for ((id, name) in languages) SelectChip(name, language == id, { language = id }, tag = "captions_language_$id")
                     }
                     Spacer(Modifier.height(16.dp))
-                    Text("Speech model", style = FcType.Label, color = Fc.Secondary, modifier = pad)
+                    Text(if (cloud) "Deepgram model" else "Speech model", style = FcType.Label, color = Fc.Secondary, modifier = pad)
                     Spacer(Modifier.height(8.dp))
                     ChipRow {
-                        for (m in models) {
-                            val label = modelLabel(m.id) + if (m.installed) "" else " · " + megabytes(m.missing.toLong())
-                            SelectChip(label, model == m.id, { model = m.id }, tag = "captions_model_${m.id}")
+                        if (cloud) {
+                            for (id in cloudModels) SelectChip(id, model == id, { model = id }, tag = "captions_model_$id")
+                        } else {
+                            for (m in models) {
+                                val label = modelLabel(m.id) + if (m.installed) "" else " · " + megabytes(m.missing.toLong())
+                                SelectChip(label, model == m.id, { model = m.id }, tag = "captions_model_${m.id}")
+                            }
                         }
                     }
                     Spacer(Modifier.height(16.dp))
-                    PrimaryButton(if (has) "Make captions again" else "Make captions", { go() }, modifier = pad, enabled = models.isNotEmpty(), tag = "captions_make_button")
+                    PrimaryButton(if (has) "Make captions again" else "Make captions", { go() }, modifier = pad, enabled = (if (cloud) cloudModels else models).isNotEmpty(), tag = "captions_make_button")
                     Spacer(Modifier.height(8.dp))
-                    Text("Captions are made on this phone. The sound never leaves it.", style = FcType.BodySmall, color = Fc.Detail, modifier = pad)
+                    Text(
+                        if (cloud) "Deepgram is opt-in: a copy of the audio is uploaded only after you confirm, and transcribed by the model you chose. Your key is never saved."
+                        else "On this phone, the sound never leaves it.",
+                        style = FcType.BodySmall, color = Fc.Detail, modifier = pad,
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -183,6 +217,37 @@ fun CaptionsPanel(ed: EditorController, close: () -> Unit, modifier: Modifier = 
                 ModelDownloads.start(m) { android.os.Handler(android.os.Looper.getMainLooper()).post { ed.makeCaptions(mid, lang) } }
             },
         )
+    }
+    if (consenting) {
+        FcDialog(
+            "Send audio to Deepgram?",
+            "Transcribe online",
+            {
+                val key = cloudKey.trim()
+                cloudKey = ""
+                consenting = false
+                if (key.isNotEmpty()) ed.makeCloudCaptions(model, language, key)
+            },
+            { cloudKey = ""; consenting = false },
+            confirmEnabled = cloudKey.isNotBlank(),
+        ) {
+            Text(
+                "A copy of this project's audio will be uploaded to Deepgram and transcribed there. This is not done on your phone. Your key is used for this request only and is not saved.",
+                style = FcType.Body, color = Fc.Body,
+            )
+            Spacer(Modifier.height(12.dp))
+            BasicTextField(
+                value = cloudKey,
+                onValueChange = { cloudKey = it },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                textStyle = FcType.Body.copy(color = Fc.Title),
+                cursorBrush = SolidColor(Fc.Title),
+                modifier = Modifier.fillMaxWidth().border(1.dp, Fc.Divider, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text("Deepgram API key", style = FcType.Caption, color = Fc.Detail)
+        }
     }
 }
 

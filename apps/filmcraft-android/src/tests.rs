@@ -878,10 +878,10 @@ fn captions_come_from_what_is_said_fit_the_frame_and_can_be_edited() {
 fn caption_jobs_need_sound_and_a_known_model_and_report_how_they_end() {
     let m = MobileSession::new();
     m.new_project("P".into(), 1080, 1920, 30).unwrap();
-    assert!(m.start_captions("whisper-tiny".into(), "auto".into()).is_err(), "nothing to listen to");
+    assert!(m.start_captions("local".into(), "whisper-tiny".into(), "auto".into(), String::new()).is_err(), "nothing to listen to");
     let (m, _d, _) = two_clips();
-    assert!(m.start_captions("whisper-huge".into(), "auto".into()).is_err());
-    let job = m.start_captions("whisper-tiny".into(), "en".into()).unwrap();
+    assert!(m.start_captions("local".into(), "whisper-huge".into(), "auto".into(), String::new()).is_err());
+    let job = m.start_captions("local".into(), "whisper-tiny".into(), "en".into(), String::new()).unwrap();
     let mut st = m.caption_status(job).unwrap();
     for _ in 0..1200 {
         if st.finished {
@@ -894,7 +894,7 @@ fn caption_jobs_need_sound_and_a_known_model_and_report_how_they_end() {
     assert!(st.finished, "{st:?}");
     assert!(st.error.is_some() || st.captions == 0, "{st:?}");
     assert!(m.caption_status(job).is_err(), "a finished job is gone");
-    let job = m.start_captions("whisper-tiny".into(), "en".into()).unwrap();
+    let job = m.start_captions("local".into(), "whisper-tiny".into(), "en".into(), String::new()).unwrap();
     m.cancel_captions(job);
     for _ in 0..1200 {
         if m.caption_status(job).map(|s| s.finished).unwrap_or(true) {
@@ -902,6 +902,53 @@ fn caption_jobs_need_sound_and_a_known_model_and_report_how_they_end() {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+}
+
+#[test]
+fn deepgram_is_opt_in_and_offers_nova_3_and_iraqi_arabic() {
+    let models = speech::deepgram_models();
+    assert!(models.iter().any(|m| m == "nova-3"), "{models:?}");
+    let m = MobileSession::new();
+    m.new_project("P".into(), 1080, 1920, 30).unwrap();
+    assert!(m.start_captions("deepgram".into(), "nova-3".into(), "ar-IQ".into(), String::new()).is_err(), "a key is required");
+    // With no audio there is nothing to upload, so this cannot make a network request.
+    assert!(m.start_captions("deepgram".into(), "nova-3".into(), "ar-IQ".into(), "test-key".into()).is_err());
+    assert!(m.start_captions("deepgram".into(), "whisper-tiny".into(), "en".into(), "test-key".into()).is_err());
+}
+
+#[test]
+fn silence_cuts_are_one_undoable_edit() {
+    let (m, _d, _ids) = two_clips();
+    m.forget_history();
+    let before = m.timeline().unwrap().duration;
+    let count = m.apply_silence_cuts(vec![SilenceRegionInfo { start: SEC / 2, duration: SEC / 2 }]).expect("cut");
+    assert_eq!(count, 1);
+    assert!(m.timeline().unwrap().duration < before, "the gap was closed");
+    assert_eq!(m.poll().undo_label.as_deref(), Some("Silence Cut"));
+    assert!(m.undo().is_some());
+    assert_eq!(m.timeline().unwrap().duration, before, "one undo restores everything");
+}
+
+#[test]
+fn silence_analysis_reports_the_real_backend_and_needs_sound() {
+    let m = MobileSession::new();
+    assert!(m.start_silence_analysis(SilenceSettings::default()).is_err(), "no sequence");
+    let (m, _d, _) = two_clips();
+    assert!(m.apply_silence_cuts(Vec::new()).is_err());
+    let bad = SilenceSettings { threshold_db: 10.0, ..SilenceSettings::default() };
+    assert!(m.start_silence_analysis(bad).is_err(), "level out of range");
+    let job = m.start_silence_analysis(SilenceSettings::default()).unwrap();
+    let mut st = m.silence_status(job).unwrap();
+    for _ in 0..1200 {
+        if st.finished {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        st = m.silence_status(job).unwrap();
+    }
+    assert!(st.finished, "{st:?}");
+    let analysis = st.analysis.unwrap();
+    assert_eq!(analysis.backend, "pcm-rms");
 }
 
 /// Makes captions with the real speech model when `FILMCRAFT_TEST_SPEECH` names a clip of clear
@@ -913,7 +960,7 @@ fn captions_from_real_speech() {
     m.new_project("P".into(), 1080, 1920, 30).unwrap();
     m.add_media(vec![path]).unwrap();
     let t0 = std::time::Instant::now();
-    let job = m.start_captions("whisper-tiny".into(), "auto".into()).unwrap();
+    let job = m.start_captions("local".into(), "whisper-tiny".into(), "auto".into(), String::new()).unwrap();
     let mut st = m.caption_status(job).unwrap();
     while !st.finished {
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -947,7 +994,7 @@ fn natural_speech_is_heard_back_as_captions() {
     let st = speech::SpeechSettings { text: "Captions and voices are made right on the phone.".into(), voice: "kokoro-heart".into(), pace: 1.0, pitch: 0 };
     let clip = m.add_speech(st, d.to_string_lossy().into_owned()).unwrap();
     eprintln!("speech in {:.1} s: {:?}", t0.elapsed().as_secs_f64(), self::clip(&m, clip).duration as f64 / SEC as f64);
-    let job = m.start_captions("whisper-tiny".into(), "en".into()).unwrap();
+    let job = m.start_captions("local".into(), "whisper-tiny".into(), "en".into(), String::new()).unwrap();
     let mut s = m.caption_status(job).unwrap();
     while !s.finished {
         std::thread::sleep(std::time::Duration::from_millis(200));

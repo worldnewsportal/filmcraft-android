@@ -20,6 +20,9 @@ import io.github.artcraftandroid.filmcraft.core.LaneKind
 import io.github.artcraftandroid.filmcraft.core.MobileSession
 import io.github.artcraftandroid.filmcraft.core.Renderer
 import io.github.artcraftandroid.filmcraft.core.SessionStatus
+import io.github.artcraftandroid.filmcraft.core.SilenceRegionInfo
+import io.github.artcraftandroid.filmcraft.core.SilenceSettings
+import io.github.artcraftandroid.filmcraft.core.SilenceStatus
 import io.github.artcraftandroid.filmcraft.core.SpeechAudio
 import io.github.artcraftandroid.filmcraft.core.SpeechSettings
 import io.github.artcraftandroid.filmcraft.core.TextStyle
@@ -57,6 +60,8 @@ sealed interface Panel {
     data object Voiceover : Panel
     /** Captions: make them, and their look. */
     data object Captions : Panel
+    /** Silence Cut: preview the silent parts, then remove them in one undo step. */
+    data object SilenceCut : Panel
     /** Text to speech: new speech ([clip] empty) or saying a speech clip again. */
     data class Speech(val clip: ULong?) : Panel
 }
@@ -260,6 +265,7 @@ class EditorController(
     suspend fun close() {
         stop()
         captionJob?.let { job -> runCatching { engine.command { cancelCaptions(job) } } }
+        silenceJob?.let { job -> runCatching { engine.command { cancelSilenceAnalysis(job) } } }
         saveJob?.cancel()
         save()
         savePoster()
@@ -310,7 +316,7 @@ class EditorController(
 
     fun selectCaption(id: ULong) {
         submenu = Submenu.None
-        if (panel !is Panel.TextInput && panel != Panel.Captions) panel = null
+        if (panel !is Panel.TextInput && panel != Panel.Captions && panel != Panel.SilenceCut) panel = null
         selectedCaption = id
         if (timeline?.selected != null || timeline?.selectedTransition != null) quickEdit { select(null) }
     }
@@ -580,14 +586,19 @@ class EditorController(
         private set
     private var captionJob: ULong? = null
 
-    /** Make captions from what is said, with speech model [model] in [language] ("auto" detects it). */
-    fun makeCaptions(model: String, language: String) {
+    /** Make captions on this phone with Whisper [model] in [language] ("auto" detects it). */
+    fun makeCaptions(model: String, language: String) = makeCaptionsWith("local", model, language, "")
+
+    /** Make captions with Deepgram, after the UI has asked for explicit consent. */
+    fun makeCloudCaptions(model: String, language: String, credential: String) = makeCaptionsWith("deepgram", model, language, credential)
+
+    private fun makeCaptionsWith(provider: String, model: String, language: String, credential: String) {
         if (captionProgress != null) return
         stop()
         captionProgress = CaptionStatus(0.0, "Getting ready…", false, null, 0u)
         scope.launch {
             try {
-                val job = engine.command { startCaptions(model, language) }
+                val job = engine.command { startCaptions(provider, model, language, credential) }
                 captionJob = job
                 while (true) {
                     val st = engine.command { captionStatus(job) }
@@ -595,7 +606,7 @@ class EditorController(
                     if (st.finished) {
                         when {
                             st.error == "cancelled" -> {}
-                            st.error != null -> host.tell(st.error ?: "")
+                            st.error != null -> host.tell(st.error)
                             st.captions == 0u -> host.tell("No speech was heard, so there are no captions.")
                         }
                         break
@@ -618,6 +629,65 @@ class EditorController(
     }
 
     suspend fun captionLook(): CaptionLook? = runCatching { engine.command { captionLook() } }.getOrNull()
+
+    // ---- silence cut ----
+
+    /** Silence analysis in progress (null when there is none). */
+    var silenceProgress by mutableStateOf<SilenceStatus?>(null)
+        private set
+    private var silenceJob: ULong? = null
+
+    /** Proposed cuts from the last analysis (null when there is none). */
+    var silenceRegions by mutableStateOf<List<SilenceRegionInfo>?>(null)
+        private set
+
+    /** Name of the backend that produced the last analysis, shown so a fallback is never hidden. */
+    var silenceBackend by mutableStateOf<String?>(null)
+        private set
+
+    /** Look for silence, then keep the ranges for review before anything is removed. */
+    fun analyseSilence(settings: SilenceSettings) {
+        if (silenceProgress != null) return
+        stop()
+        silenceRegions = null
+        silenceBackend = null
+        silenceProgress = SilenceStatus(0.0, "Getting ready…", false, null, null)
+        scope.launch {
+            try {
+                val job = engine.command { startSilenceAnalysis(settings) }
+                silenceJob = job
+                while (true) {
+                    val st = engine.command { silenceStatus(job) }
+                    silenceProgress = st
+                    if (st.finished) {
+                        if (st.analysis != null) {
+                            silenceRegions = st.analysis.regions
+                            silenceBackend = st.analysis.backend
+                        } else if (st.error != null && st.error != "cancelled") host.tell(st.error)
+                        break
+                    }
+                    delay(300)
+                }
+            } catch (e: Exception) {
+                host.tell(e.userMessage)
+            } finally {
+                silenceJob = null
+                silenceProgress = null
+                refresh()
+            }
+        }
+    }
+
+    fun cancelSilence() {
+        val job = silenceJob ?: return
+        scope.launch { runCatching { engine.command { cancelSilenceAnalysis(job) } } }
+    }
+
+    /** Remove the reviewed ranges as one undo step. */
+    fun applySilence(regions: List<SilenceRegionInfo>) {
+        edit { applySilenceCuts(regions) }
+        silenceRegions = null
+    }
 
     fun setCaptionLook(look: CaptionLook, merge: Boolean) = quickEdit { setCaptionLook(look, merge) }
 

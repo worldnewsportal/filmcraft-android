@@ -31,6 +31,7 @@ pub mod placement;
 pub mod presets;
 pub mod render;
 pub mod samples;
+pub mod silence;
 pub mod speech;
 pub mod text;
 
@@ -38,6 +39,7 @@ use export::{ExportPlan, ExportSettings, ExportStatus};
 use model::TimelineInfo;
 use presets::PresetInfo;
 use render::Renderer;
+use silence::{SilenceAnalysis, SilenceRegionInfo, SilenceSettings, SilenceStatus};
 use speech::{CaptionLook, CaptionStatus, SpeechAudio, SpeechSettings};
 use text::{Placement, TextStyle};
 
@@ -186,6 +188,8 @@ pub struct MobileSession {
     session: Mutex<Session>,
     /// Caption jobs by id.
     caption_jobs: Mutex<HashMap<u64, Arc<speech::CaptionJob>>>,
+    /// Silence-analysis jobs by id.
+    silence_jobs: Mutex<HashMap<u64, Arc<silence::SilenceJob>>>,
     next_job: AtomicU64,
 }
 
@@ -208,7 +212,12 @@ impl MobileSession {
 
 impl Default for MobileSession {
     fn default() -> Self {
-        Self { session: Mutex::new(Session::default()), caption_jobs: Mutex::new(HashMap::new()), next_job: AtomicU64::new(1) }
+        Self {
+            session: Mutex::new(Session::default()),
+            caption_jobs: Mutex::new(HashMap::new()),
+            silence_jobs: Mutex::new(HashMap::new()),
+            next_job: AtomicU64::new(1),
+        }
     }
 }
 
@@ -451,10 +460,12 @@ impl MobileSession {
         speech::edit(&mut self.lock(), clip, &settings, &dir)
     }
 
-    /// Start making captions from what is said, with speech model `model` (see [`speech::speech_models`])
-    /// in `language` ("auto" to detect it). Poll [`Self::caption_status`] until it finishes.
-    pub fn start_captions(&self, model: String, language: String) -> Result<u64, MobileError> {
-        let job = speech::start(&self.lock(), &model, &language)?;
+    /// Start making captions from what is said. `provider` is `"local"` (Whisper, see
+    /// [`speech::speech_models`]) or `"deepgram"` (cloud, see [`speech::deepgram_models`]);
+    /// `credential` is only used for Deepgram and must come from the user's explicit consent.
+    /// Poll [`Self::caption_status`] until it finishes.
+    pub fn start_captions(&self, provider: String, model: String, language: String, credential: String) -> Result<u64, MobileError> {
+        let job = speech::start(&self.lock(), &provider, &model, &language, &credential)?;
         let id = self.next_job.fetch_add(1, Ordering::Relaxed);
         self.caption_jobs.lock().unwrap_or_else(PoisonError::into_inner).insert(id, job);
         Ok(id)
@@ -476,6 +487,41 @@ impl MobileSession {
         if let Some(j) = self.caption_jobs.lock().unwrap_or_else(PoisonError::into_inner).get(&job) {
             j.cancel();
         }
+    }
+
+    // ---- silence cut ----
+
+    /// Analyse the mixed sound of the open sequence. The backend actually used is reported in
+    /// [`Self::silence_status`]; it is currently the explicit `pcm-rms` fallback, not FFmpeg.
+    pub fn start_silence_analysis(&self, settings: SilenceSettings) -> Result<u64, MobileError> {
+        let job = silence::start(&self.lock(), &settings)?;
+        let id = self.next_job.fetch_add(1, Ordering::Relaxed);
+        self.silence_jobs.lock().unwrap_or_else(PoisonError::into_inner).insert(id, job);
+        Ok(id)
+    }
+
+    /// How silence job `job` is doing. When it finishes, `analysis` holds the proposed cuts; the
+    /// job is then dropped after being read.
+    pub fn silence_status(&self, job: u64) -> Result<SilenceStatus, MobileError> {
+        let j = self.silence_jobs.lock().unwrap_or_else(PoisonError::into_inner).get(&job).cloned();
+        let j = j.ok_or_else(|| MobileError::Command("That analysis is gone.".into()))?;
+        let st = silence::status(&j);
+        if st.finished {
+            self.silence_jobs.lock().unwrap_or_else(PoisonError::into_inner).remove(&job);
+        }
+        Ok(st)
+    }
+
+    /// Stop silence job `job`.
+    pub fn cancel_silence_analysis(&self, job: u64) {
+        if let Some(j) = self.silence_jobs.lock().unwrap_or_else(PoisonError::into_inner).get(&job) {
+            j.cancel();
+        }
+    }
+
+    /// Remove the previewed silent ranges as one undoable edit.
+    pub fn apply_silence_cuts(&self, regions: Vec<SilenceRegionInfo>) -> Result<u32, MobileError> {
+        silence::apply(&mut self.lock(), &regions)
     }
 
     /// The captions' look, `None` when there are none.

@@ -287,22 +287,53 @@ impl CaptionJob {
     }
 }
 
-/// Load speech model `model` for one job. It is not kept: it takes hundreds of megabytes, captions
-/// are made now and then, and loading takes only seconds.
-fn transcriber(model: &str) -> Result<Arc<dyn Transcriber>, String> {
-    let dir = models_dir().ok_or("The app has no folder for speech models.")?;
-    filmcraft_speech::load(&dir, model).map_err(|e| match e {
-        SpeechError::NotInstalled(_) => "The speech model isn't downloaded.".to_string(),
-        e => e.to_string(),
-    })
+/// Load the transcriber for one job. Local Whisper is kept in memory only while the job runs;
+/// Deepgram is built only after the UI has obtained the user's explicit consent and credential.
+fn transcriber(provider: &str, model: &str, credential: &str) -> Result<Arc<dyn Transcriber>, String> {
+    match provider {
+        "local" => {
+            let dir = models_dir().ok_or("The app has no folder for speech models.")?;
+            filmcraft_speech::load(&dir, model).map_err(|e| match e {
+                SpeechError::NotInstalled(_) => "The speech model isn't downloaded.".to_string(),
+                e => e.to_string(),
+            })
+        }
+        "deepgram" => {
+            let d = filmcraft_speech::deepgram::Deepgram::new(credential, model).map_err(|e| e.to_string())?;
+            Ok(Arc::new(d))
+        }
+        other => Err(format!("Unknown speech provider {other}.")),
+    }
 }
 
-/// Start making captions with speech model `model` in `language` ("" or "auto" to detect it).
-pub(crate) fn start(s: &Session, model: &str, language: &str) -> Result<Arc<CaptionJob>, MobileError> {
-    if !PHONE_MODELS.contains(&model) {
-        return Err(MobileError::Command(format!("Unknown speech model {model}.")));
+/// The Deepgram models offered by the UI. Local Whisper stays the default.
+#[uniffi::export]
+pub fn deepgram_models() -> Vec<String> {
+    filmcraft_speech::deepgram::Deepgram::models().iter().map(|m| (*m).to_owned()).collect()
+}
+
+/// Start making captions with `model` in `language` ("" or "auto" to detect it). `provider` is
+/// "local" (Whisper, on this phone) or "deepgram" (cloud, opt-in). `credential` is ignored for
+/// local jobs and never stored by Rust.
+pub(crate) fn start(s: &Session, provider: &str, model: &str, language: &str, credential: &str) -> Result<Arc<CaptionJob>, MobileError> {
+    let provider = provider.trim().to_lowercase();
+    let model = model.trim();
+    let valid_model = match provider.as_str() {
+        "local" => PHONE_MODELS.contains(&model),
+        "deepgram" => filmcraft_speech::deepgram::Deepgram::models().contains(&model),
+        _ => false,
+    };
+    if !valid_model {
+        return Err(MobileError::Command(format!("Unknown speech model {model} for {provider}.")));
     }
-    let language = Some(language.trim().to_lowercase()).filter(|l| !l.is_empty() && l != "auto");
+    if provider == "deepgram" && credential.trim().is_empty() {
+        return Err(MobileError::Command("Enter your Deepgram key before making captions.".into()));
+    }
+    let source_id = if provider == "deepgram" { format!("deepgram-{model}") } else { model.to_owned() };
+    // Whisper uses lowercase codes; Deepgram accepts regional tags such as `ar-IQ` verbatim.
+    let requested = language.trim();
+    let language = (!requested.is_empty() && !requested.eq_ignore_ascii_case("auto"))
+        .then(|| if provider == "deepgram" { requested.to_owned() } else { requested.to_ascii_lowercase() });
     let (_, seq) = model::sequence(s)?;
     let mut work: Vec<Work> = Vec::new();
     let mut any = false;
@@ -320,8 +351,8 @@ pub(crate) fn start(s: &Session, model: &str, language: &str) -> Result<Arc<Capt
             continue;
         }
         any = true;
-        // heard before by this model (in this language): keep that
-        let heard = s.project.transcripts.get(&item).is_some_and(|t| t.source == model && language.as_ref().is_none_or(|l| *l == t.language));
+        // heard before by this recogniser (in this language): keep that
+        let heard = s.project.transcripts.get(&item).is_some_and(|t| t.source == source_id && language.as_ref().is_none_or(|l| *l == t.language));
         if !heard {
             work.push(Work { item, source, samples: dur.to_units_floor(i64::from(filmcraft_speech::SAMPLE_RATE)).max(0) });
         }
@@ -337,11 +368,11 @@ pub(crate) fn start(s: &Session, model: &str, language: &str) -> Result<Arc<Capt
         applied: Mutex::new(None),
     });
     let j = job.clone();
-    let model = model.to_string();
+    let (provider, model, credential) = (provider.to_string(), model.to_string(), credential.to_string());
     std::thread::Builder::new()
         .name("filmcraft-captions".into())
         .spawn(move || {
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listen(&j, &model, language, work)))
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listen(&j, &provider, &model, &credential, language, work)))
                 .unwrap_or_else(|_| Err("Making captions failed.".to_string()));
             *j.heard.lock().unwrap_or_else(PoisonError::into_inner) = Some(r);
         })
@@ -349,13 +380,20 @@ pub(crate) fn start(s: &Session, model: &str, language: &str) -> Result<Arc<Capt
     Ok(job)
 }
 
-/// The thread's work: load the model, read each file's sound, transcribe it.
-fn listen(job: &CaptionJob, model: &str, language: Option<String>, work: Vec<Work>) -> Result<Vec<(ItemId, Transcript)>, String> {
+/// The thread's work: load the recogniser, read each file's sound, transcribe it.
+fn listen(
+    job: &CaptionJob,
+    provider: &str,
+    model: &str,
+    credential: &str,
+    language: Option<String>,
+    work: Vec<Work>,
+) -> Result<Vec<(ItemId, Transcript)>, String> {
     if work.is_empty() {
         return Ok(Vec::new());
     }
-    job.set(0.0, Some("Getting the speech model ready…"));
-    let t = transcriber(model)?;
+    job.set(0.0, Some(if provider == "local" { "Getting the speech model ready…" } else { "Connecting to Deepgram…" }));
+    let t = transcriber(provider, model, credential)?;
     // 5 % for loading, the rest shared by the files in proportion to their length
     let total = work.iter().map(|w| w.samples.max(1) as f64).sum::<f64>().max(1.0);
     let mut before = 0.05;

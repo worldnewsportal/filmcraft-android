@@ -18,7 +18,7 @@ use crate::{Frame, MobileError};
 /// The largest side a picture may be asked for: a 4K frame's long side.
 const MAX_SIDE: u32 = 4096;
 /// The longest stretch of audio one call mixes (10 s at 48 kHz).
-const MAX_MIX_FRAMES: u32 = 480_000;
+pub(crate) const MAX_MIX_FRAMES: u32 = 480_000;
 /// The most waveform values one call returns.
 const MAX_PEAKS: u32 = 200_000;
 

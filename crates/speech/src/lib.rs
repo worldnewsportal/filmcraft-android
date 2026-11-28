@@ -16,9 +16,12 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable))]
 
+#[cfg(feature = "cloud")]
+pub mod deepgram;
 pub mod diarize;
 pub mod mel;
 pub mod models;
+pub mod silence;
 pub mod vad;
 #[cfg(feature = "whisper")]
 pub mod whisper;
@@ -56,6 +59,8 @@ pub enum SpeechError {
     Model(String),
     #[error("download: {0}")]
     Download(String),
+    #[error("setting: {0}")]
+    Config(String),
     #[error("{0}")]
     Io(String),
 }

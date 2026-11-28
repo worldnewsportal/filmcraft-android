@@ -14,10 +14,17 @@ use crate::{SAMPLE_RATE, TICKS_PER_SAMPLE};
 const FRAME: usize = (SAMPLE_RATE / 100) as usize;
 const MIN_WORD_FRAMES: usize = 6;
 
-/// Frame levels in dBFS (10 ms RMS).
+/// Frame levels in dBFS (10 ms RMS at [`SAMPLE_RATE`]).
 pub fn frame_db(audio: &[f32]) -> Vec<f32> {
+    frame_db_at(audio, FRAME)
+}
+
+/// [`frame_db`] for audio at another rate: `frame` is the number of samples in 10 ms there.
+/// The last, short frame is measured over the samples that exist.
+pub fn frame_db_at(audio: &[f32], frame: usize) -> Vec<f32> {
+    let frame = frame.max(1);
     audio
-        .chunks(FRAME)
+        .chunks(frame)
         .map(|c| {
             let e = c.iter().map(|v| v * v).sum::<f32>() / c.len().max(1) as f32;
             10.0 * (e + 1e-12).log10()

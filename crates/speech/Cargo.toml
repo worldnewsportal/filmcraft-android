@@ -15,6 +15,8 @@ default = []
 whisper = ["dep:candle-core", "dep:candle-nn"]
 # Model downloads over HTTPS (pure-Rust TLS: rustls + RustCrypto, OS certificate verification).
 download = ["dep:ureq", "dep:rustls", "dep:rustls-rustcrypto"]
+# Opt-in cloud speech providers (currently Deepgram). Uses the same HTTPS stack as `download`.
+cloud = ["download"]
 
 [dependencies]
 filmcraft-time = { workspace = true }
