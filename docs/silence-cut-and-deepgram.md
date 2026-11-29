@@ -117,7 +117,12 @@ Commands that actually ran in this session:
   https://github.com/worldnewsportal/filmcraft-android/actions/runs/46186529353. Earlier runs
   exposed a Rust move-after-use error and Kotlin smart-cast errors; both were fixed and pushed.
 - [x] The successful run uploaded an **unsigned** `release-apk` artifact (16,412,927 bytes). This was
-  a manual `workflow_dispatch` dry run, so no GitHub Release was created.
+  a manual `workflow_dispatch` dry run, so no GitHub Release was created. Android rejects this APK
+  with `App not installed as package appears to be invalid.` — it is not the file to install.
+- [x] Added `.github/workflows/debug-apk.yml` and ran it at
+  https://github.com/worldnewsportal/filmcraft-android/actions/runs/46287666432. It succeeded and
+  uploaded a **debug-signed, installable** `debug-apk` artifact (26,045,864 bytes). It uses the
+  `.debug` application id, so it can be installed beside a release build.
 - [ ] Signed release: the new repository has none of `FILMCRAFT_KEYSTORE_BASE64`,
   `FILMCRAFT_KEYSTORE_PASSWORD`, `FILMCRAFT_KEY_ALIAS` or `FILMCRAFT_KEY_PASSWORD`. The tagged run
   was canceled rather than left to fail at the release-key step. Add those four secrets, then rerun
