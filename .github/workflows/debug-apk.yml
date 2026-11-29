@@ -1,0 +1,56 @@
+# Manual, installable debug APK. The release workflow's dry run builds an *unsigned* APK, which
+# Android refuses to install. This workflow uses Android Gradle's automatic debug signing instead,
+# so the artifact can be installed directly. The debug build uses the .debug application id and can
+# live alongside a release install.
+name: Debug APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debug-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  apk:
+    name: APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: debug-android
+
+      - name: Install cargo-ndk and the Android NDK
+        run: |
+          cargo install cargo-ndk --version 4.1.2 --locked
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" >/dev/null
+
+      - name: Build debug APK
+        working-directory: apps/filmcraft-android/android
+        run: |
+          ./gradlew assembleDebug "-Pfilmcraft.abis=arm64-v8a" --no-daemon
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/filmcraft-android-debug.apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: debug-apk
+          path: dist/*
+          if-no-files-found: error
